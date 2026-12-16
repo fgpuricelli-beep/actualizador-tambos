@@ -257,6 +257,43 @@ def parse_base(excel_data):
         ctrl_days.sort(); ctrl_day = ctrl_days[len(ctrl_days)//2]
     ctrl_day = min(ctrl_day, 28)
 
+    # Historial de vacas que figuran en las hojas "Bajas ...": al secarse se
+    # pasan a esas hojas y, cuando paren, vuelven a Informacion como fila nueva
+    # sin historico. Se toma de ahi el RCS de la lactancia anterior (u3c).
+    hist = {}
+    hist_tambo = {}
+    for sn in wb.sheetnames:
+        if not str(sn).strip().lower().startswith('baja'): continue
+        wsb = wb[sn]
+        hrb = None
+        for r in range(1, 11):
+            if str(wsb.cell(r,1).value or '').strip() == 'RP': hrb = r; break
+        if hrb is None: continue
+        runs = []; cur = []
+        for c in range(2, wsb.max_column+1):
+            v = wsb.cell(hrb, c).value
+            if isinstance(v, datetime.datetime): cur.append((c, v.date()))
+            elif cur: runs.append(cur); cur = []
+        if cur: runs.append(cur)
+        if len(runs) < 2: continue
+        rblock = runs[-1]
+        tcol = None
+        for c in range(2, wsb.max_column+1):
+            if str(wsb.cell(hrb, c).value or '').strip() == 'Tambo': tcol = c; break
+        for r in range(hrb+1, wsb.max_row+1):
+            rpb = wsb.cell(r,1).value
+            if rpb is None: continue
+            dd = hist.setdefault(rpb, {})
+            if tcol:
+                tb = str(wsb.cell(r, tcol).value or '').strip()
+                if tb: hist_tambo[rpb] = tb
+            for c, dt in rblock:
+                v2 = wsb.cell(r, c).value
+                if v2 is None: continue
+                try: v2f = float(v2)
+                except: continue
+                if v2f > 0: dd[(dt.year, dt.month)] = v2f
+
     NL = chr(10)
     vacas = []
     for r in range(data_start, ws.max_row+1):
@@ -318,6 +355,11 @@ def parse_base(excel_data):
                                 first_rcs_date = d
                                 break
                         except: pass
+            if u3c is None and rp in hist and (not hist_tambo.get(rp) or hist_tambo.get(rp) == tambo):
+                for (hy, hm) in sorted(hist[rp].keys(), reverse=True):
+                    if datetime.date(hy, hm, ctrl_day) < ini_date_s:
+                        u3c = hist[rp][(hy, hm)]
+                        break
         mc_first_del = None
         mc_first_date = None
         if ini_lact:
